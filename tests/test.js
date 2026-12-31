@@ -104,7 +104,7 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8') + fs.readFil
 ok(!/createPayment|Pi\.createPayment/.test(html), 'NO Pi payment code anywhere');
 ok(/piAccessToken/.test(html) && !/(localStorage|sessionStorage)[^\n]*[Tt]oken/.test(html), 'access token memory-only, never in web storage');
 ok(!/console\.(log|info|warn|error)[^\n]*[Tt]oken/.test(html), 'access token never logged');
-ok(/Pi\.authenticate\(\['username'\]/.test(html), 'username scope only');
+ok(/Pi\.authenticate\(\['username', 'payments'\]/.test(html), 'username+payments scopes like working Ayad Shop Pro');
 ok(/piInFlight/.test(html) && /30000/.test(html) && /10000/.test(html), 'one in-flight + 30s timeout + 10s cooldown');
 ok(!/localStorage\.setItem\([^)]*pi/i.test(html), 'no Pi data in localStorage');
 ok(html.includes('عينة تجريبية مُحاكاة') && html.includes('simulated sample'), 'simulated percentages disclosed ar+en');

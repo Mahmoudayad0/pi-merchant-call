@@ -272,7 +272,7 @@ function ensurePiAuth(){
     }
     try {
       Pi.init({ version: '2.0', sandbox: piSandbox() });
-      Pi.authenticate(['username'], function(){ /* no payments in this app: nothing to complete */ })
+      Pi.authenticate(['username', 'payments'], function(){ /* no payments in this app: nothing to complete */ })
         .then(function(auth){ finish(auth); })
         .catch(function(err){ finish(null, 'error', err); });
     } catch(e){ finish(null, 'error', e); }
