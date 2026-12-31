@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#171208"/><stop offset="1" stop-color="#2b1d07"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d47c"/><stop offset=".55" stop-color="#d9a441"/><stop offset="1" stop-color="#a8741f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="210" fill="url(#bg)"/>
+  <rect x="42" y="42" width="940" height="940" rx="180" fill="none" stroke="#d9a441" stroke-opacity=".35" stroke-width="6"/>
+  <!-- awning -->
+  <path d="M212 330 L292 196 H732 L812 330 a75 75 0 0 1 -150 0 a75 75 0 0 1 -150 0 a75 75 0 0 1 -150 0 a75 75 0 0 1 -150 0 Z" fill="url(#gold)"/>
+  <!-- scale beam -->
+  <rect x="252" y="452" width="520" height="34" rx="17" fill="url(#gold)"/>
+  <rect x="495" y="420" width="34" height="330" rx="17" fill="url(#gold)"/>
+  <circle cx="512" cy="402" r="42" fill="url(#gold)"/>
+  <!-- pans -->
+  <path d="M292 486 L196 640 M292 486 L388 640" stroke="#f0c75e" stroke-width="22" stroke-linecap="round"/>
+  <path d="M732 486 L636 640 M732 486 L828 640" stroke="#f0c75e" stroke-width="22" stroke-linecap="round"/>
+  <path d="M168 640 a124 62 0 0 0 248 0 Z" fill="url(#gold)"/>
+  <path d="M608 640 a124 62 0 0 0 248 0 Z" fill="url(#gold)"/>
+  <!-- check on right pan = the call made -->
+  <path d="M676 596 l40 42 l74 -88" fill="none" stroke="#fff3d6" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- base -->
+  <rect x="392" y="750" width="240" height="40" rx="20" fill="url(#gold)"/>
+  <rect x="322" y="806" width="380" height="34" rx="17" fill="url(#gold)" opacity=".75"/>
+</svg>

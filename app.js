@@ -1,0 +1,234 @@
+'use strict';
+var L = window.MerchantLogic, SC = window.MERCHANT_SCENARIOS, I18N = window.MERCHANT_I18N;
+var STORE_KEY = 'merchantCall.v1';
+var AYAD_URL = 'https://ayadshoppro6857.pinet.com';
+var LANGS = I18N.languages; // [code, nativeName, dir] x51
+var LANG_CODES = LANGS.map(function(x){ return x[0]; });
+var CAT_EMOJI = { pricing:'💰', inventory:'📦', customer:'🧑‍🤝‍🧑', staff:'👥', supplier:'🚚', marketing:'📣' };
+
+function langMeta(code){
+  for (var i = 0; i < LANGS.length; i++) if (LANGS[i][0] === code) return LANGS[i];
+  return LANGS[10]; // en
+}
+function detectLang(){
+  var prefs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language];
+  for (var i = 0; i < prefs.length; i++) {
+    var low = String(prefs[i] || '').trim().replace(/_/g, '-').toLowerCase();
+    if (!low) continue;
+    for (var j = 0; j < LANG_CODES.length; j++)
+      if (LANG_CODES[j].toLowerCase() === low) return LANG_CODES[j];
+    if (/^zh-(tw|hk|mo|hant)/.test(low)) return 'zh-TW';
+    if (low === 'zh' || low.indexOf('zh-') === 0) return 'zh-CN';
+    var primary = low.split('-')[0];
+    var aliases = { tl:'fil', nb:'no', nn:'no', iw:'he', in:'id', ckb:'ku' };
+    var code = aliases[primary] || primary;
+    if (LANG_CODES.indexOf(code) !== -1) return code;
+  }
+  return 'en';
+}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+
+var params = new URLSearchParams(location.search);
+var previewMode = params.get('preview'); // in-memory only, never persisted
+var hadSaved = false, state;
+try {
+  var rawSaved = localStorage.getItem(STORE_KEY);
+  hadSaved = !!rawSaved;
+  state = L.sanitizeState(JSON.parse(rawSaved || 'null'), SC.length, LANG_CODES);
+} catch(e){ state = L.sanitizeState(null, SC.length, LANG_CODES); }
+if (!hadSaved && !previewMode) state.lang = detectLang();
+
+var today = new Date(), todayKey = L.dateKey(today);
+var scenario = SC[L.scenarioIndexForDate(today, SC.length)];
+if (previewMode) { // screenshot/demo state, memory only
+  var answered = previewMode === 'result';
+  if (previewMode === 'result' || previewMode === 'history') state.lang = 'ar';
+  else if (LANG_CODES.indexOf(previewMode) !== -1) { state.lang = previewMode; answered = true; }
+  if (params.get('answered') === '0') answered = false;
+  if (params.get('answered') === '1') answered = true;
+  for (var i = 6; i >= 1; i--) {
+    var k = L.addDaysKey(todayKey, -i), sc = SC[L.scenarioIndexForDate(L.parseKey(k), SC.length)];
+    state.answers[k] = { scenarioId: sc.id, choice: 1, points: [10,6,10,10,4,10][6-i] };
+  }
+  if (answered) {
+    var bestIdx0 = scenario.choices.findIndex(function(c){return c.points===10;});
+    state.answers[todayKey] = { scenarioId: scenario.id, choice: bestIdx0, points: 10 };
+  }
+}
+function save(){ if (!previewMode) { try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){} } }
+
+/* UI strings: selected language merged over English fallback. */
+function t(){
+  var base = I18N.ui.en || {}, over = I18N.ui[state.lang] || {}, out = {}, k;
+  for (k in base) out[k] = base[k];
+  for (k in over) if (over[k]) out[k] = over[k];
+  if (!Array.isArray(out.letters) || out.letters.length !== 3) out.letters = ['A','B','C'];
+  return out;
+}
+function catLabel(cat){
+  var over = (I18N.cats[state.lang] || {})[cat];
+  var base = (I18N.cats.en || {})[cat] || cat;
+  return CAT_EMOJI[cat] + ' ' + (over || base);
+}
+/* Scenario text: ar/en from scenarios.js, other languages from i18n.js,
+   per-string English fallback so a gap never breaks the game. */
+function scRow(sc){
+  var rows = I18N.scenarios[state.lang];
+  return (rows && rows[sc.id - 1]) || null;
+}
+function scTitle(sc){ var r = scRow(sc); return (r && r[0]) || sc.title[state.lang] || sc.title.en; }
+function scSituation(sc){ var r = scRow(sc); return (r && r[1]) || sc.situation[state.lang] || sc.situation.en; }
+function scChoice(sc, i){ var r = scRow(sc); return (r && r[2 + i]) || sc.choices[i][state.lang] || sc.choices[i].en; }
+function scExplain(sc){ var r = scRow(sc); return (r && r[5]) || sc.explanation[state.lang] || sc.explanation.en; }
+
+var toastTimer;
+function toast(msg){ var el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(function(){el.classList.remove('show');},3200); }
+
+function buildLangSelect(){
+  var sel = document.getElementById('langSelect');
+  sel.innerHTML = LANGS.map(function(x){
+    return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>';
+  }).join('');
+  sel.value = state.lang;
+}
+function render(){
+  var lang = state.lang, x = t(), meta = langMeta(lang);
+  document.documentElement.lang = lang;
+  document.documentElement.dir = meta[2] === 'rtl' ? 'rtl' : 'ltr';
+  document.title = x.name + ' — Merchant Call';
+  document.getElementById('appName').textContent = x.name;
+  document.getElementById('tagline').textContent = x.tag;
+  document.getElementById('langSelect').value = lang;
+  document.getElementById('lbStreak').textContent = x.streak;
+  document.getElementById('lbPoints').textContent = x.points;
+  document.getElementById('lbBest').textContent = x.best;
+  document.getElementById('lbPlayed').textContent = x.played;
+  document.getElementById('histTitle').textContent = x.hist;
+  document.getElementById('howTitle').textContent = x.how;
+  document.getElementById('howText').textContent = x.howText;
+  document.getElementById('madeBy').textContent = x.made;
+  document.getElementById('privacyLink').textContent = x.privacy;
+  document.getElementById('termsLink').textContent = x.terms;
+  var tot = L.totals(state.answers);
+  document.getElementById('stStreak').textContent = L.currentStreak(state.answers, todayKey);
+  document.getElementById('stPoints').textContent = tot.points;
+  document.getElementById('stBest').textContent = L.bestStreak(state.answers);
+  document.getElementById('stPlayed').textContent = tot.played;
+  renderDaily(); renderHistory(); renderPiBtn();
+}
+function renderDaily(){
+  var x = t(), ans = state.answers[todayKey];
+  var bestIdx = scenario.choices.findIndex(function(c){return c.points===10;});
+  var html = '<div class="dayline"><span class="chip">' + esc(catLabel(scenario.category)) + '</span>' +
+    '<span>' + esc(x.today) + ' · <span dir="ltr">' + esc(todayKey) + '</span></span></div>' +
+    '<h2>' + esc(scTitle(scenario)) + '</h2><p class="situation">' + esc(scSituation(scenario)) + '</p>';
+  if (!ans) html += '<p class="simlabel">' + esc(x.choose) + '</p>';
+  scenario.choices.forEach(function(c, i){
+    var cls = 'choice' + (ans && ans.choice === i ? ' picked' : '') + (ans && i === bestIdx ? ' best' : '');
+    html += '<button type="button" class="' + cls + '" data-choice="' + i + '"' + (ans ? ' disabled' : '') + '>' +
+      '<span class="letter">' + esc(x.letters[i]) + '</span><span>' + esc(scChoice(scenario, i)) + '</span></button>';
+  });
+  if (ans) {
+    var verdict = ans.points >= 10 ? x.bestCall : (ans.points >= 6 ? x.goodCall : x.weakCall);
+    html += '<div class="result"><div class="score"><div class="big">' + ans.points + '<small style="font-size:18px">/10</small></div>' +
+      '<p><b style="color:var(--text)">' + esc(verdict) + '</b><br>' + esc(x.yourScore) + '</p></div>' +
+      '<div class="explain">💡 ' + esc(scExplain(scenario)) + '</div>' +
+      '<p class="simlabel">📊 ' + esc(x.sim) + '</p>';
+    scenario.choices.forEach(function(c, i){
+      html += '<div class="bar-row' + (ans.choice === i ? ' mine' : '') + '"><span>' + esc(x.letters[i]) +
+        (ans.choice === i ? ' ✓' : '') + '</span><div class="bar"><i style="width:' + c.simulatedPercent + '%"></i></div>' +
+        '<span>' + c.simulatedPercent + '%</span></div>';
+    });
+    html += '<div class="actions"><button type="button" class="cta" id="shareBtn">📤 ' + esc(x.share) + '</button>' +
+      '<a class="ghost" href="' + AYAD_URL + '" target="_blank" rel="noopener">🏪 ' + esc(x.shop) + '</a></div>' +
+      '<p class="countdown">' + esc(x.next) + ' <b id="countdown">--:--:--</b></p></div>';
+  }
+  document.getElementById('dailyCard').innerHTML = html;
+  document.querySelectorAll('[data-choice]').forEach(function(btn){
+    btn.addEventListener('click', function(){ answer(Number(btn.getAttribute('data-choice'))); });
+  });
+  var sb = document.getElementById('shareBtn');
+  if (sb) sb.addEventListener('click', shareResult);
+  tickCountdown();
+}
+function answer(i){
+  if (state.answers[todayKey]) return;
+  state.answers[todayKey] = { scenarioId: scenario.id, choice: i, points: scenario.choices[i].points };
+  save(); render();
+}
+function shareResult(){
+  var ans = state.answers[todayKey]; if (!ans) return;
+  var tpl = t().shareTpl || '';
+  var text = tpl.replace('{title}', scTitle(scenario))
+    .replace('{points}', String(ans.points))
+    .replace('{streak}', String(L.currentStreak(state.answers, todayKey)))
+    + ' ' + location.origin + location.pathname;
+  if (navigator.share) { navigator.share({ title: t().name, text: text }).catch(function(){}); }
+  else if (navigator.clipboard) { navigator.clipboard.writeText(text).then(function(){ toast(t().copied); }); }
+}
+function renderHistory(){
+  var keys = Object.keys(state.answers).sort().reverse().slice(0, 14);
+  var el = document.getElementById('history');
+  if (!keys.length) { el.innerHTML = '<div class="empty">' + esc(t().emptyHist) + '</div>'; return; }
+  el.innerHTML = keys.map(function(k){
+    var a = state.answers[k], sc = SC[a.scenarioId - 1];
+    return '<div class="hist"><div>' + esc(scTitle(sc)) + '<small>' + esc(k) + ' · ' + esc(catLabel(sc.category)) +
+      '</small></div><div class="pts">' + a.points + '/10</div></div>';
+  }).join('');
+}
+function tickCountdown(){
+  var el = document.getElementById('countdown'); if (!el) return;
+  var ms = L.msUntilTomorrow(new Date()), s = Math.floor(ms / 1000);
+  el.textContent = [Math.floor(s/3600), Math.floor(s%3600/60), s%60].map(function(n){return String(n).padStart(2,'0');}).join(':');
+}
+setInterval(tickCountdown, 1000);
+document.getElementById('langSelect').addEventListener('change', function(e){
+  if (LANG_CODES.indexOf(e.target.value) !== -1) { state.lang = e.target.value; save(); render(); }
+});
+buildLangSelect();
+
+/* ---- Optional Pi sign-in: button-only, one attempt, timeout, cooldown,
+        access token never stored or logged, no payments ever. ---- */
+var piInFlight = false, piCooldownUntil = 0, piUsername = null;
+try {
+  var sess = JSON.parse(sessionStorage.getItem('merchantCall.piDisplay') || 'null');
+  if (sess && sess.username && sess.exp > Date.now()) piUsername = String(sess.username).slice(0, 40);
+} catch(e){}
+function piSandbox(){
+  try { return location.hostname === 'sandbox.minepi.com' ||
+    new URLSearchParams(location.search).get('pi_sandbox') === '1' ||
+    document.referrer.indexOf('sandbox.minepi.com') !== -1 ||
+    Array.prototype.some.call(location.ancestorOrigins || [], function(o){ return o.indexOf('sandbox.minepi.com') !== -1; });
+  } catch(e){ return false; }
+}
+function renderPiBtn(){
+  var btn = document.getElementById('piBtn');
+  btn.textContent = piUsername ? t().piIn + piUsername : t().pi;
+}
+document.getElementById('piBtn').addEventListener('click', function(){
+  if (piInFlight || Date.now() < piCooldownUntil) return;
+  if (!window.Pi) { toast(t().piMissing); return; }
+  piInFlight = true;
+  var btn = document.getElementById('piBtn'); btn.disabled = true;
+  var settled = false;
+  var timer = setTimeout(function(){ finish(null); }, 30000);
+  function finish(auth){
+    if (settled) return; settled = true; clearTimeout(timer);
+    piInFlight = false; btn.disabled = false;
+    if (auth && auth.user && auth.user.username) {
+      piUsername = String(auth.user.username).slice(0, 40);
+      try { sessionStorage.setItem('merchantCall.piDisplay', JSON.stringify({ username: piUsername, exp: Date.now() + 30*60*1000 })); } catch(e){}
+      renderPiBtn(); toast(t().piWelcome + piUsername + ' 👋');
+    } else {
+      piCooldownUntil = Date.now() + 10000;
+      toast(t().piFail);
+    }
+  }
+  try {
+    Pi.init({ version: '2.0', sandbox: piSandbox() });
+    Pi.authenticate(['username'], function(){ /* no payments in this app: nothing to complete */ })
+      .then(finish).catch(function(){ finish(null); });
+  } catch(e){ finish(null); }
+});
+render();
