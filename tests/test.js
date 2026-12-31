@@ -108,7 +108,8 @@ ok(/Pi\.authenticate\(\['username'\]/.test(html), 'username scope only');
 ok(/piInFlight/.test(html) && /30000/.test(html) && /10000/.test(html), 'one in-flight + 30s timeout + 10s cooldown');
 ok(!/localStorage\.setItem\([^)]*pi/i.test(html), 'no Pi data in localStorage');
 ok(html.includes('عينة تجريبية مُحاكاة') && html.includes('simulated sample'), 'simulated percentages disclosed ar+en');
-ok(html.includes('لا توجد لوحة صدارة') || html.includes('no public leaderboard') || html.includes('مفيش لوحة صدارة عامة'), 'no fake leaderboard claim');
+ok(html.includes('لوحة الصدارة العامة') && html.includes('Public leaderboard') && html.includes('/api/leaderboard'), 'real leaderboard UI wired ar+en');
+ok(!html.includes('مفيش لوحة صدارة عامة') && !html.includes('no public leaderboard'), 'stale no-leaderboard claim removed');
 ok(html.includes('id="langSelect"') && html.includes('i18n.js'), 'language picker + i18n bundle wired');
 ok(/I18N\.ui\.en/.test(html) && /sc\.title\.en/.test(html), 'English fallback present for UI and scenarios');
 ok(/Content-Security-Policy/.test(html) && /object-src 'none'/.test(html), 'CSP present');
@@ -205,6 +206,129 @@ async function callReward(opts) {
   ok(r.statusCode === 401, 'api invalid token rejected');
   global.fetch = realFetch;
   delete process.env.PI_SERVER_API_KEY;
+
+  // --- leaderboard API (mock Pi /me + fake Upstash Redis REST) ---
+  const LB_KEYS = ['lbTitle','lbRefresh','lbLoading','lbEmpty','lbSignIn','lbUnavailable','lbNote','lbJoined','lbRank','piTimeout','piError','piCooldown'];
+  LB_KEYS.forEach(k => {
+    ok(typeof I18N.ui.en[k] === 'string' && I18N.ui.en[k].trim(), 'lb ui en.' + k);
+    ok(typeof I18N.ui.ar[k] === 'string' && I18N.ui.ar[k].trim(), 'lb ui ar.' + k);
+  });
+  ok(html.includes('piErrorText') && html.includes("finish(null, 'timeout')") && html.includes('piCooldown'), 'auth diagnostics: error text + timeout + cooldown toast');
+  ok(priv.includes('لوحة الصدارة العامة') && priv.includes('Public leaderboard') && priv.includes('Upstash'), 'privacy leaderboard disclosure ar+en');
+  ok(terms.includes('لوحة الصدارة العامة فهي حقيقية') && terms.includes('leaderboard, however, is real'), 'terms leaderboard disclosure ar+en');
+
+  const lbHandler = require(path.join(root, 'api', 'leaderboard.js'));
+  const LI = lbHandler._internals;
+  ok(LI.nextStreak('2026-12-30', 4, '2026-12-31', '2026-12-30') === 5, 'streak continues from yesterday');
+  ok(LI.nextStreak('2026-12-28', 4, '2026-12-31', '2026-12-30') === 1, 'streak resets after gap');
+  ok(LI.nextStreak(null, 0, '2026-12-31', '2026-12-30') === 1, 'streak starts at 1');
+  ok(LI.sanitizeUsername('bad name!<script>') === 'badnamescript', 'username sanitized');
+  // server scenario index matches client rotation for the same calendar day
+  const probe = new Date(Date.UTC(2026, 11, 31, 12, 0));
+  ok(LI.scenarioIndexForUtcDay(probe, 60) === L.scenarioIndexForDate(new Date(2026, 11, 31), 60), 'server scenario = client scenario same day');
+  ok(LI.utcDayKey(probe) === '2026-12-31', 'utc day key');
+
+  async function callLb(opts) {
+    const res = mockRes();
+    await lbHandler({ method: opts.method || 'GET',
+      headers: Object.assign({}, opts.token ? { authorization: 'Bearer ' + opts.token } : {}, opts.headers || {}),
+      body: opts.body }, res);
+    return res;
+  }
+  // unconfigured -> 503, no fake data
+  delete process.env.UPSTASH_REDIS_REST_URL; delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  delete process.env.KV_REST_API_URL; delete process.env.KV_REST_API_TOKEN;
+  r = await callLb({});
+  ok(r.statusCode === 503 && r.body.error === 'leaderboard_not_configured', 'lb 503 when redis env missing');
+  r = await callLb({ method: 'POST', token: 'test-token-123456', body: { choice: 1 } });
+  ok(r.statusCode === 503, 'lb POST 503 when unconfigured');
+
+  // fake redis
+  const store = { kv: new Map(), hash: new Map(), zset: new Map() };
+  function redisCmd(cmd) {
+    const [op, key] = cmd;
+    if (op === 'SET') { // SET k v NX EX s
+      if (store.kv.has(key)) return null;
+      store.kv.set(key, cmd[2]); return 'OK';
+    }
+    if (op === 'HGETALL') {
+      const h = store.hash.get(key) || {}; const flat = [];
+      Object.keys(h).forEach(k => flat.push(k, h[k])); return flat;
+    }
+    if (op === 'HMSET') {
+      const h = store.hash.get(key) || {};
+      for (let i = 2; i + 1 < cmd.length; i += 2) h[cmd[i]] = cmd[i + 1];
+      store.hash.set(key, h); return 'OK';
+    }
+    if (op === 'ZADD') { store.zset.set(cmd[3], Number(cmd[2])); return 1; }
+    if (op === 'ZREVRANGE') {
+      const sorted = [...store.zset.entries()].sort((a, b) => b[1] - a[1]);
+      const flat = []; sorted.forEach(([m, s]) => flat.push(m, String(s))); return flat;
+    }
+    if (op === 'ZREVRANK') {
+      const sorted = [...store.zset.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
+      const i = sorted.indexOf(cmd[2]); return i === -1 ? null : i;
+    }
+    throw new Error('fake redis unknown ' + op);
+  }
+  process.env.UPSTASH_REDIS_REST_URL = 'https://fake-redis.example';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'fake-redis-token';
+  const users = { 'tok-mando-123456': { uid: 'u-mando', username: 'mando1n' },
+                  'tok-aya-1234567': { uid: 'u-aya', username: 'aya' } };
+  global.fetch = async (url, opts) => {
+    if (url.endsWith('/me')) {
+      const tok = String(opts.headers.Authorization || '').replace('Bearer ', '');
+      const u = users[tok];
+      return u ? { status: 200, json: async () => u } : { status: 401, json: async () => ({}) };
+    }
+    if (url === 'https://fake-redis.example/pipeline') {
+      ok(opts.headers.Authorization === 'Bearer fake-redis-token', 'redis auth header');
+      const cmds = JSON.parse(opts.body);
+      return { status: 200, json: async () => cmds.map(c => ({ result: redisCmd(c) })) };
+    }
+    throw new Error('unexpected fetch ' + url);
+  };
+  lbHandler._internals._reset();
+  // empty board, public GET
+  r = await callLb({});
+  ok(r.statusCode === 200 && r.body.ok && r.body.top.length === 0 && r.body.me === null, 'lb empty board honest');
+  // bad token / bad choice
+  r = await callLb({ method: 'POST', token: 'tok-unknown-1234', body: { choice: 1 } });
+  ok(r.statusCode === 401, 'lb bad token rejected');
+  r = await callLb({ method: 'POST', body: { choice: 1 } });
+  ok(r.statusCode === 401, 'lb missing token rejected');
+  r = await callLb({ method: 'POST', token: 'tok-mando-123456', body: { choice: 9 } });
+  ok(r.statusCode === 400, 'lb invalid choice rejected');
+  // server computes points; client-sent points/username ignored
+  const todayIdx = LI.scenarioIndexForUtcDay(new Date(), 60);
+  const bestChoice = SC[todayIdx].choices.findIndex(c => c.points === 10);
+  r = await callLb({ method: 'POST', token: 'tok-mando-123456',
+    body: { choice: bestChoice, points: 9999, username: 'hacker', streak: 99 } });
+  ok(r.statusCode === 200 && r.body.points === 10 && r.body.total === 10 && r.body.days === 1 && r.body.streak === 1 && r.body.rank === 1,
+    'lb server-computed points, client claims ignored: ' + JSON.stringify(r.body));
+  // duplicate same UTC day idempotent (even different choice)
+  const worstChoice = SC[todayIdx].choices.findIndex(c => c.points === Math.min(...SC[todayIdx].choices.map(c => c.points)));
+  r = await callLb({ method: 'POST', token: 'tok-mando-123456', body: { choice: worstChoice } });
+  ok(r.statusCode === 200 && r.body.duplicate === true && r.body.total === 10 && r.body.days === 1, 'lb duplicate day idempotent, no double count');
+  // second player, lower score -> rank 2; board sorted; own rank via token
+  r = await callLb({ method: 'POST', token: 'tok-aya-1234567', body: { choice: worstChoice } });
+  ok(r.statusCode === 200 && r.body.rank === 2, 'lb second player rank 2');
+  r = await callLb({ token: 'tok-aya-1234567' });
+  ok(r.body.top.length === 2 && r.body.top[0].username === 'mando1n' && r.body.top[0].points === 10 &&
+     r.body.top[1].username === 'aya' && r.body.me.rank === 2 && r.body.me.username === 'aya',
+     'lb top sorted + own rank: ' + JSON.stringify(r.body));
+  ok(!JSON.stringify(r.body).includes('u-mando'), 'lb does not leak uids');
+  // streak: seed yesterday as lastDay, clear today's marker, resubmit
+  const todayKey = LI.utcDayKey(new Date());
+  const yKey = LI.utcDayKey(new Date(Date.now() - 86400000));
+  store.kv.delete('mc:day:u-mando:' + todayKey);
+  const h = store.hash.get('mc:user:u-mando');
+  h.lastDay = yKey; h.streak = '4'; h.total = '40'; h.days = '4';
+  store.zset.set('u-mando', 40);
+  r = await callLb({ method: 'POST', token: 'tok-mando-123456', body: { choice: bestChoice } });
+  ok(r.body.streak === 5 && r.body.total === 50 && r.body.days === 5, 'lb streak continues across UTC days: ' + JSON.stringify(r.body));
+  global.fetch = realFetch;
+  delete process.env.UPSTASH_REDIS_REST_URL; delete process.env.UPSTASH_REDIS_REST_TOKEN;
   console.log('ALL TESTS PASSED:', n, 'assertions');
 })().catch(e => { console.error(e); process.exit(1); });
 

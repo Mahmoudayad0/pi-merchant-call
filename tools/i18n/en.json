@@ -8,7 +8,7 @@
   "goodCall": "Good call — there was a slightly stronger one",
   "hist": "My call history",
   "how": "How it works",
-  "howText": "Every day one real merchant dilemma from a bank of 60: pricing, inventory, customers, staff, suppliers and marketing. Pick one call, earn wisdom points with an instant explanation, and grow your streak daily. Percentages shown are a simulated sample, not real user data, and there is no public leaderboard — your numbers stay on your device. Pi sign-in is optional, button-only, and the app never asks for any payment. Available in all 51 Pi Ecosystem languages.",
+  "howText": "Every day one real merchant dilemma from a bank of 60: pricing, inventory, customers, staff, suppliers and marketing. Pick one call, earn wisdom points with an instant explanation, and grow your streak daily. Percentages shown are a simulated sample, not real user data. The public leaderboard below is real: sign in with Pi and your daily score (computed by our server, once per UTC day) joins the board under your Pi username. Pi sign-in is optional, button-only, and the app never asks for any payment. Available in all 51 Pi Ecosystem languages.",
   "letters": [
    "A",
    "B",
@@ -45,7 +45,19 @@
   "adPending": "Ads are still pending Pi approval, so the reward can't unlock yet.",
   "adSignInFirst": "Sign in with Pi first, then watch the ad.",
   "adVerifyFail": "We couldn't verify the ad reward — practice stays locked.",
-  "adNoPi": "Ads work inside Pi Browser only."
+  "adNoPi": "Ads work inside Pi Browser only.",
+  "lbTitle": "🏆 Public leaderboard",
+  "lbRefresh": "Refresh",
+  "lbLoading": "Loading leaderboard…",
+  "lbEmpty": "No scores yet — be the first on the board!",
+  "lbSignIn": "Sign in with Pi and answer today's call to join the leaderboard.",
+  "lbUnavailable": "Leaderboard is not switched on yet.",
+  "lbNote": "Real scores from signed-in players. One scored call per day (UTC); points are computed by the server.",
+  "lbJoined": "Your score is on the leaderboard 🏆",
+  "lbRank": "Your rank",
+  "piTimeout": "Pi sign-in timed out (30s) with no reply from Pi Browser. Check your connection and try once more.",
+  "piError": "Pi sign-in failed: ",
+  "piCooldown": "Wait {s}s before trying Pi sign-in again."
  },
  "cats": {
   "customer": "Customers",

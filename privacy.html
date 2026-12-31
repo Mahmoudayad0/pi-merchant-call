@@ -7,9 +7,11 @@
 <h1>سياسة الخصوصية — قرار التاجر</h1>
 <p>آخر تحديث: 31 ديسمبر 2026. التطبيق من Ayad Tech.</p>
 <h2>إيه اللي بنجمعه؟</h2>
-<p>قراراتك ونقاطك وسلسلتك ولغتك محفوظة على جهازك فقط (localStorage). الخادم الوحيد عندنا نقطة تحقق صغيرة بتشتغل بس لو شفت إعلان بمكافأة (تحت)، ومش بتخزّن بياناتك.</p>
+<p>قراراتك وسلسلتك ولغتك محفوظة على جهازك (localStorage). ولو سجّلت دخول Pi وجاوبت قرار اليوم، نتيجة اليوم بتتبعت للوحة الصدارة العامة (تحت).</p>
 <h2>دخول Pi (اختياري)</h2>
 <p>لو ضغطت زر دخول Pi بنفسك، بيتم الدخول عبر Pi SDK الرسمي داخل Pi Browser ونعرض اسم مستخدم Pi بتاعك داخل الجلسة فقط (sessionStorage لمدة 30 دقيقة). رمز الوصول لا يُخزَّن ولا يُسجَّل عندنا أبدًا؛ بيقعد في ذاكرة الصفحة بس، وبيتبعت مرة واحدة لنقطة التحقق بتاعتنا (ومنها لـPi) بس لو اخترت تشوف إعلان بمكافأة عشان نتأكد إن الإعلان اتشاف فعلًا. التطبيق لا يطلب كلمة سر ولا عبارة استرداد محفظة أبدًا، ولا ينفذ أي دفع.</p>
+<h2>لوحة الصدارة العامة</h2>
+<p>لو سجّلت دخول Pi وجاوبت قرار اليوم، بنخزّن على خادمنا (قاعدة بيانات Upstash Redis): اسم مستخدم Pi بتاعك، مجموع نقاطك، عدد أيام اللعب، سلسلتك الحالية، وآخر يوم لعبت فيه ونتيجته. اسم المستخدم والنقاط والسلسلة بيظهروا علنًا في لوحة الصدارة جوه التطبيق لأي حد يفتحه. النقاط بيحسبها الخادم بنفسه مرة واحدة في اليوم (بتوقيت UTC). رمز دخول Pi لا يُخزَّن أبدًا. لو مش عايز تظهر في اللوحة، ما تسجّلش دخول Pi — اللعبة شغالة من غيره. مسح بيانات جهازك مش بيمسح سجل اللوحة؛ لطلب حذف سجل لوحة الصدارة تواصل مع Ayad Tech.</p>
 <h2>الإعلانات (Pi Ads)</h2>
 <p>التطبيق ممكن يعرض إعلانات Pi (بانر، وإعلان بمكافأة اختياري بيفتح قرار تدريبي إضافي). الإعلانات بتديرها Pi Network وشركاؤها وبتخضع لسياساتهم. المكافأة تدريب جوه التطبيق بس، ومفيش Pi بيتدفع للمستخدمين. عند مشاهدة إعلان بمكافأة بنبعت معرّف الإعلان ورمز دخول Pi لنقطة التحقق بتاعتنا للتحقق عند Pi، ومش بنخزّنهم.</p>
 <h2>المشاركة</h2>
@@ -22,9 +24,11 @@
 <h1>Privacy Policy — Merchant Call</h1>
 <p>Last updated: 31 December 2026. By Ayad Tech.</p>
 <h2>What we collect</h2>
-<p>Your calls, points, streak and language are stored only on your device (localStorage). Our only server piece is a small verification endpoint that runs only if you watch a rewarded ad (below) and stores none of your data.</p>
+<p>Your calls, streak and language are stored on your device (localStorage). If you sign in with Pi and answer today's call, that day's score is sent to the public leaderboard (below).</p>
 <h2>Pi sign-in (optional)</h2>
 <p>If you tap the Pi sign-in button yourself, authentication runs through the official Pi SDK in Pi Browser and we display your Pi username for the session only (sessionStorage, 30 minutes). The access token is never stored or logged by us; it stays in page memory and is sent once to our verification endpoint (and on to Pi) only if you choose to watch a rewarded ad, so we can confirm the ad was really watched. The app never asks for a password or wallet recovery phrase, and never makes any payment.</p>
+<h2>Public leaderboard</h2>
+<p>If you sign in with Pi and answer today's call, we store on our server (Upstash Redis database): your Pi username, total points, days played, current streak, and your last played day and its score. Your username, points and streak are shown publicly on the in-app leaderboard to anyone who opens the app. Points are computed by the server itself, once per day (UTC). Your Pi access token is never stored. If you do not want to appear on the board, do not sign in with Pi — the game works without it. Clearing your device data does not delete your leaderboard record; contact Ayad Tech to request its deletion.</p>
 <h2>Ads (Pi Ads)</h2>
 <p>The app may show Pi ads (banner, and an optional rewarded ad that unlocks an extra practice decision). Ads are run by Pi Network and its partners under their policies. The reward is in-app practice only; no Pi is paid to users. When you watch a rewarded ad we send the ad identifier and your Pi access token to our verification endpoint to check with Pi, and we do not store them.</p>
 <h2>Sharing</h2>

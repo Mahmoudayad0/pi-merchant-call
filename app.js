@@ -82,8 +82,8 @@ function scChoice(sc, i){ var r = scRow(sc); return (r && r[2 + i]) || sc.choice
 function scExplain(sc){ var r = scRow(sc); return (r && r[5]) || sc.explanation[state.lang] || sc.explanation.en; }
 
 var toastTimer;
-function toast(msg){ var el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show');
-  clearTimeout(toastTimer); toastTimer=setTimeout(function(){el.classList.remove('show');},3200); }
+function toast(msg, ms){ var el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(function(){el.classList.remove('show');}, ms || 3200); }
 
 function buildLangSelect(){
   var sel = document.getElementById('langSelect');
@@ -104,6 +104,10 @@ function render(){
   document.getElementById('lbPoints').textContent = x.points;
   document.getElementById('lbBest').textContent = x.best;
   document.getElementById('lbPlayed').textContent = x.played;
+  document.getElementById('lbTitle').textContent = x.lbTitle;
+  document.getElementById('lbRefresh').textContent = x.lbRefresh;
+  document.getElementById('lbNote').textContent = x.lbNote;
+  renderLeaderboard();
   document.getElementById('histTitle').textContent = x.hist;
   document.getElementById('howTitle').textContent = x.how;
   document.getElementById('howText').textContent = x.howText;
@@ -160,6 +164,8 @@ function answer(i){
   if (state.answers[todayKey]) return;
   state.answers[todayKey] = { scenarioId: scenario.id, choice: i, points: scenario.choices[i].points };
   save(); render();
+  if (piAccessToken) submitLeaderboard(i);
+  else toast(t().lbSignIn, 4500);
 }
 function shareResult(){
   var ans = state.answers[todayKey]; if (!ans) return;
@@ -213,16 +219,36 @@ function renderPiBtn(){
 }
 /* Resolves to the in-memory access token, or null. Reuses the token from a
    sign-in earlier in this page session; otherwise runs the sign-in flow. */
+/* Sanitized, truncated auth error text for display only — never includes
+   any token (long token-like strings are stripped), never stored/logged. */
+function piErrorText(err){
+  var parts = [];
+  try {
+    if (err && typeof err === 'object') {
+      if (err.code) parts.push(String(err.code));
+      if (err.name && err.name !== 'Error') parts.push(String(err.name));
+      if (err.message) parts.push(String(err.message));
+      if (!parts.length && err.error) parts.push(String(err.error));
+    } else if (err) parts.push(String(err));
+  } catch(e){}
+  var s = parts.join(' — ').replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[A-Za-z0-9_\-]{32,}/g, '[…]').replace(/\s+/g, ' ').trim();
+  return s.slice(0, 140);
+}
 function ensurePiAuth(){
   if (piAccessToken) return Promise.resolve(piAccessToken);
   if (!window.Pi) { toast(t().piMissing); return Promise.resolve(null); }
-  if (piInFlight || Date.now() < piCooldownUntil) return Promise.resolve(null);
+  if (piInFlight) return Promise.resolve(null);
+  if (Date.now() < piCooldownUntil) {
+    toast(t().piCooldown.replace('{s}', String(Math.ceil((piCooldownUntil - Date.now()) / 1000))));
+    return Promise.resolve(null);
+  }
   piInFlight = true;
   var btn = document.getElementById('piBtn'); btn.disabled = true;
   return new Promise(function(resolve){
     var settled = false;
-    var timer = setTimeout(function(){ finish(null); }, 30000);
-    function finish(auth){
+    var timer = setTimeout(function(){ finish(null, 'timeout'); }, 30000);
+    function finish(auth, errKind, err){
       if (settled) return; settled = true; clearTimeout(timer);
       piInFlight = false; btn.disabled = false;
       if (auth && auth.user && auth.user.username && auth.accessToken) {
@@ -231,17 +257,25 @@ function ensurePiAuth(){
         try { sessionStorage.setItem('merchantCall.piDisplay', JSON.stringify({ username: piUsername, exp: Date.now() + 30*60*1000 })); } catch(e){}
         renderPiBtn(); toast(t().piWelcome + piUsername + ' 👋');
         resolve(piAccessToken);
+        var ans = state.answers[todayKey];
+        if (ans) submitLeaderboard(ans.choice); // join board with today's call
+        else loadLeaderboard();
       } else {
         piCooldownUntil = Date.now() + 10000;
-        toast(t().piFail);
+        if (errKind === 'timeout') toast(t().piTimeout, 7000);
+        else {
+          var detail = piErrorText(err);
+          toast(detail ? t().piError + detail : t().piFail, 7000);
+        }
         resolve(null);
       }
     }
     try {
       Pi.init({ version: '2.0', sandbox: piSandbox() });
       Pi.authenticate(['username'], function(){ /* no payments in this app: nothing to complete */ })
-        .then(finish).catch(function(){ finish(null); });
-    } catch(e){ finish(null); }
+        .then(function(auth){ finish(auth); })
+        .catch(function(err){ finish(null, 'error', err); });
+    } catch(e){ finish(null, 'error', e); }
   });
 }
 document.getElementById('piBtn').addEventListener('click', function(){ ensurePiAuth(); });
@@ -333,4 +367,75 @@ function watchRewardedAd(){
     });
   }).catch(function(){ toast(t().adUnavailable); done(); });
 }
+/* ---- Public leaderboard: real server data only. If the backend is not
+        configured (503) the section shows one honest line, never fake rows.
+        Score submission sends only the choice index; the server verifies
+        the Pi user and computes points itself. ---- */
+var lbState = { status: 'loading', top: [], me: null };
+var lbSubmittedDay = null;
+function renderLeaderboard(){
+  var el = document.getElementById('lbBody'); if (!el) return;
+  var x = t();
+  if (lbState.status === 'unconfigured') {
+    el.innerHTML = '<div class="empty">' + esc(x.lbUnavailable) + '</div>'; return;
+  }
+  if (lbState.status === 'loading') {
+    el.innerHTML = '<div class="empty">' + esc(x.lbLoading) + '</div>'; return;
+  }
+  if (lbState.status === 'error') {
+    el.innerHTML = '<div class="empty">' + esc(x.lbUnavailable) + '</div>'; return;
+  }
+  var medals = ['🥇', '🥈', '🥉'];
+  var html = '';
+  if (!lbState.top.length) html += '<div class="empty">' + esc(x.lbEmpty) + '</div>';
+  lbState.top.forEach(function(r){
+    var mine = lbState.me && lbState.me.username === r.username;
+    html += '<div class="lb-row' + (r.rank === 1 ? ' top1' : '') + (mine ? ' me' : '') + '">' +
+      '<span class="rank">' + (medals[r.rank - 1] || ('#' + r.rank)) + '</span>' +
+      '<span class="who" dir="ltr">@' + esc(r.username) + (mine ? ' (' + esc(x.you) + ')' : '') +
+      '<small>🔥 ' + r.streak + ' · ' + r.days + 'd</small></span>' +
+      '<span class="pts">' + r.points + '</span></div>';
+  });
+  if (lbState.me && lbState.me.rank && lbState.me.rank > lbState.top.length) {
+    html += '<div class="lb-row me"><span class="rank">#' + lbState.me.rank + '</span>' +
+      '<span class="who" dir="ltr">@' + esc(lbState.me.username) + ' (' + esc(x.you) + ')' +
+      '<small>🔥 ' + lbState.me.streak + ' · ' + lbState.me.days + 'd</small></span>' +
+      '<span class="pts">' + lbState.me.points + '</span></div>';
+  }
+  if (!piAccessToken) html += '<p class="simlabel" style="margin-top:10px">' + esc(x.lbSignIn) + '</p>';
+  el.innerHTML = html;
+}
+function loadLeaderboard(){
+  if (previewMode) { lbState = { status: 'unconfigured', top: [], me: null }; renderLeaderboard(); return; }
+  var headers = {};
+  if (piAccessToken) headers.Authorization = 'Bearer ' + piAccessToken;
+  fetch('/api/leaderboard', { headers: headers })
+    .then(function(r){ return r.json().catch(function(){ return null; }).then(function(data){ return { r: r, data: data }; }); })
+    .then(function(o){
+      if (o.r.status === 503) lbState = { status: 'unconfigured', top: [], me: null };
+      else if (o.r.ok && o.data && o.data.ok) lbState = { status: 'ok', top: o.data.top || [], me: o.data.me || null };
+      else lbState = { status: 'error', top: [], me: null };
+      renderLeaderboard();
+    })
+    .catch(function(){ lbState = { status: 'error', top: [], me: null }; renderLeaderboard(); });
+}
+function submitLeaderboard(choice){
+  if (!piAccessToken || previewMode || lbSubmittedDay === todayKey) return;
+  lbSubmittedDay = todayKey;
+  fetch('/api/leaderboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + piAccessToken },
+    body: JSON.stringify({ choice: choice })
+  }).then(function(r){ return r.json().catch(function(){ return null; }).then(function(data){ return { r: r, data: data }; }); })
+    .then(function(o){
+      if (o.r.status === 503) { lbState = { status: 'unconfigured', top: [], me: null }; renderLeaderboard(); return; }
+      if (o.r.ok && o.data && o.data.ok) {
+        if (!o.data.duplicate) toast(t().lbJoined + (o.data.rank ? ' #' + o.data.rank : ''), 4500);
+        loadLeaderboard();
+      } else lbSubmittedDay = null;
+    })
+    .catch(function(){ lbSubmittedDay = null; });
+}
+document.getElementById('lbRefresh').addEventListener('click', loadLeaderboard);
 render();
+loadLeaderboard();

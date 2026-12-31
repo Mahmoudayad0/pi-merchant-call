@@ -38,7 +38,10 @@ UI_KEYS = ['name','tag','pi','piIn','streak','points','best','played','today',
  'terms','piMissing','piFail','piWelcome','shareTpl','letters',
  # ads keys: en+ar only for now, other languages fall back to English in app.js
  'adPractice','adPracticeNote','practiceLabel','practiceDone','adLoading',
- 'adUnavailable','adPending','adSignInFirst','adVerifyFail','adNoPi']
+ 'adUnavailable','adPending','adSignInFirst','adVerifyFail','adNoPi',
+ # leaderboard + auth-diagnostic keys: en+ar only, others fall back to English
+ 'lbTitle','lbRefresh','lbLoading','lbEmpty','lbSignIn','lbUnavailable',
+ 'lbNote','lbJoined','lbRank','piTimeout','piError','piCooldown']
 CAT_KEYS = ['pricing','inventory','customer','staff','supplier','marketing']
 
 def clean_ui(raw):
