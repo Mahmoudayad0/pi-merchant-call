@@ -102,7 +102,8 @@ ok(L.sanitizeState({ lang: 'fa', answers: {} }, 60).lang === 'ar', 'sanitize def
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8') + fs.readFileSync(path.join(root, 'app.js'), 'utf8')
   + fs.readFileSync(path.join(root, 'i18n.js'), 'utf8');
 ok(!/createPayment|Pi\.createPayment/.test(html), 'NO Pi payment code anywhere');
-ok(!/accessToken/.test(html), 'access token never referenced/stored');
+ok(/piAccessToken/.test(html) && !/(localStorage|sessionStorage)[^\n]*[Tt]oken/.test(html), 'access token memory-only, never in web storage');
+ok(!/console\.(log|info|warn|error)[^\n]*[Tt]oken/.test(html), 'access token never logged');
 ok(/Pi\.authenticate\(\['username'\]/.test(html), 'username scope only');
 ok(/piInFlight/.test(html) && /30000/.test(html) && /10000/.test(html), 'one in-flight + 30s timeout + 10s cooldown');
 ok(!/localStorage\.setItem\([^)]*pi/i.test(html), 'no Pi data in localStorage');
@@ -120,4 +121,90 @@ const terms = fs.readFileSync(path.join(root, 'terms.html'), 'utf8');
 ok(priv.includes('لا يُخزَّن') && priv.includes('never stored'), 'privacy token statement ar+en');
 ok(terms.includes('مُحاكاة') && terms.includes('simulated sample'), 'terms simulated disclosure ar+en');
 
-console.log('ALL TESTS PASSED:', n, 'assertions');
+
+// --- rewarded ads: i18n keys en+ar, English fallback for the other 49 ---
+const AD_KEYS = ['adPractice','adPracticeNote','practiceLabel','practiceDone','adLoading','adUnavailable','adPending','adSignInFirst','adVerifyFail','adNoPi'];
+AD_KEYS.forEach(k => {
+  ok(typeof I18N.ui.en[k] === 'string' && I18N.ui.en[k].trim(), 'ad ui en.' + k);
+  ok(typeof I18N.ui.ar[k] === 'string' && I18N.ui.ar[k].trim(), 'ad ui ar.' + k);
+});
+ok(I18N.ui.en.adPracticeNote.includes('no Pi is paid'), 'ad note: no Pi paid (en)');
+ok(html.includes('adPracticeBtn') && html.includes("Pi.Ads.showAd('rewarded')") && html.includes("Pi.Ads.isAdReady('rewarded')") && html.includes("Pi.Ads.requestAd('rewarded')"), 'rewarded ad flow wired');
+ok(html.includes('ad_network') && html.includes('nativeFeaturesList'), 'ad_network feature check');
+ok(html.includes('/api/ads/reward') && html.includes('AD_REWARDED') && html.includes('adPending'), 'server verify + pending-approval honesty');
+ok(!/createPayment/.test(html), 'still no payment code after ads');
+ok(priv.includes('Pi Ads') && priv.includes('مفيش Pi بيتدفع'), 'privacy ads disclosure ar+en');
+ok(terms.includes('Pi ads') && terms.includes('no Pi is paid to users'), 'terms ads disclosure ar+en');
+
+// --- practice isolation: never touches daily answers/streak/points/history ---
+for (let ex = 0; ex < 60; ex++) {
+  const idx = L.pickPracticeIndex(60, ex, () => 0.5);
+  ok(idx !== ex && idx >= 0 && idx < 60, 'practice index differs from daily #' + ex);
+}
+ok(L.pickPracticeIndex(60, 0, () => 0) === 1, 'practice pick skips excluded at start');
+ok(L.pickPracticeIndex(60, 59, () => 0.999) === 58, 'practice pick at end');
+const before = JSON.stringify(ans);
+let pr = L.createPractice(7);
+ok(pr.choice === null, 'practice starts unanswered');
+pr = L.answerPractice(pr, 2, 10);
+ok(pr.choice === 2 && pr.points === 10, 'practice answer recorded in practice only');
+ok(L.answerPractice(pr, 0, 2) === pr, 'practice one play per unlock');
+ok(L.answerPractice(L.createPractice(3), 9, 10).choice === null, 'practice invalid choice rejected');
+ok(JSON.stringify(ans) === before && L.totals(ans).points === 20 && L.currentStreak(ans, '2026-12-31') === 3,
+  'daily answers/streak/points untouched by practice');
+
+// --- backend /api/ads/reward validation (mock fetch + env) ---
+const rewardHandler = require(path.join(root, 'api', 'ads', 'reward.js'));
+function mockRes() {
+  return { statusCode: 0, headers: {}, body: null,
+    setHeader(k, v) { this.headers[k] = v; },
+    end(b) { this.body = JSON.parse(b); } };
+}
+async function callReward(opts) {
+  const res = mockRes();
+  await rewardHandler({ method: opts.method || 'POST',
+    headers: Object.assign({ authorization: 'Bearer test-token-123456' }, opts.headers || {}),
+    body: opts.body }, res);
+  return res;
+}
+(async () => {
+  const realFetch = global.fetch;
+  delete process.env.PI_SERVER_API_KEY;
+  let r = await callReward({ body: { adId: 'ad_12345678' } });
+  ok(r.statusCode === 503 && r.body.error === 'ads_not_configured', 'api 503 when key missing');
+  process.env.PI_SERVER_API_KEY = 'test-server-key';
+  r = await callReward({ method: 'GET', body: { adId: 'ad_12345678' } });
+  ok(r.statusCode === 405, 'api POST only');
+  r = await callReward({ body: { adId: 'bad id!' } });
+  ok(r.statusCode === 400, 'api invalid adId rejected');
+  r = await callReward({ body: { adId: 'ad_12345678' }, headers: { authorization: '' } });
+  ok(r.statusCode === 401, 'api missing token rejected');
+  // happy path: /me ok + ad granted
+  const calls = [];
+  global.fetch = async (url, opts) => {
+    calls.push([url, opts.headers.Authorization]);
+    if (url.endsWith('/me')) return { status: 200, json: async () => ({ uid: 'u1', username: 'mando1n' }) };
+    return { status: 200, json: async () => ({ identifier: 'ad_12345678', mediator_ack_status: 'granted', mediator_granted_at: '2026-12-31T00:00:00Z', mediator_revoked_at: null }) };
+  };
+  rewardHandler._internals._reset();
+  r = await callReward({ body: { adId: 'ad_12345678' } });
+  ok(r.statusCode === 200 && r.body.ok === true && r.body.reward === 'practice', 'api granted unlocks practice');
+  ok(calls[0][1] === 'Bearer test-token-123456' && calls[1][1] === 'Key test-server-key', 'api auth headers correct');
+  ok(calls[1][0].includes('/ads_network/status/ad_12345678'), 'api verifies ad status endpoint');
+  r = await callReward({ body: { adId: 'ad_12345678' } });
+  ok(r.statusCode === 409, 'api replay of same adId rejected');
+  // not granted
+  global.fetch = async (url) => url.endsWith('/me')
+    ? { status: 200, json: async () => ({ uid: 'u1' }) }
+    : { status: 200, json: async () => ({ identifier: 'ad_87654321', mediator_ack_status: 'failed' }) };
+  r = await callReward({ body: { adId: 'ad_87654321' } });
+  ok(r.statusCode === 403 && r.body.error === 'ad_not_granted', 'api non-granted ad rejected');
+  // bad token
+  global.fetch = async () => ({ status: 401, json: async () => ({ error: 'unauthorized' }) });
+  r = await callReward({ body: { adId: 'ad_11112222' } });
+  ok(r.statusCode === 401, 'api invalid token rejected');
+  global.fetch = realFetch;
+  delete process.env.PI_SERVER_API_KEY;
+  console.log('ALL TESTS PASSED:', n, 'assertions');
+})().catch(e => { console.error(e); process.exit(1); });
+

@@ -80,11 +80,31 @@
     }
     return 'Today\'s Merchant Call: "' + title + '" — I made my call, scored ' + points + '/10 wisdom points, streak ' + streak + ' day(s). Make your call:';
   }
+  /* Practice decisions (rewarded-ad unlock): fully isolated from daily
+     answers — never touches streak, points, or history. */
+  function pickPracticeIndex(count, excludeIndex, rand) {
+    if (!Number.isInteger(count) || count < 2) return 0;
+    var r = typeof rand === 'function' ? rand() : Math.random();
+    if (!Number.isFinite(r)) r = 0;
+    var idx = Math.floor(Math.abs(r) * (count - 1)) % (count - 1);
+    if (idx >= excludeIndex) idx++; // skip today's scenario
+    return idx;
+  }
+  function createPractice(scenarioIndex) {
+    return { scenarioIndex: scenarioIndex, choice: null, points: null };
+  }
+  function answerPractice(practice, choice, points) {
+    if (!practice || practice.choice !== null) return practice; // one play per unlock
+    if (!Number.isInteger(choice) || choice < 0 || choice > 2) return practice;
+    return { scenarioIndex: practice.scenarioIndex, choice: choice,
+      points: Math.max(0, Math.min(10, Math.round(Number(points) || 0))) };
+  }
   function msUntilTomorrow(now) {
     var t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     return t - now;
   }
   return { dateKey: dateKey, parseKey: parseKey, dayNumber: dayNumber, scenarioIndexForDate: scenarioIndexForDate,
     addDaysKey: addDaysKey, currentStreak: currentStreak, bestStreak: bestStreak, totals: totals,
-    sanitizeState: sanitizeState, shareText: shareText, msUntilTomorrow: msUntilTomorrow };
+    sanitizeState: sanitizeState, shareText: shareText, msUntilTomorrow: msUntilTomorrow,
+    pickPracticeIndex: pickPracticeIndex, createPractice: createPractice, answerPractice: answerPractice };
 });

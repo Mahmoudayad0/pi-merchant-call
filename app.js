@@ -115,7 +115,7 @@ function render(){
   document.getElementById('stPoints').textContent = tot.points;
   document.getElementById('stBest').textContent = L.bestStreak(state.answers);
   document.getElementById('stPlayed').textContent = tot.played;
-  renderDaily(); renderHistory(); renderPiBtn();
+  renderDaily(); renderHistory(); renderPiBtn(); renderPractice();
 }
 function renderDaily(){
   var x = t(), ans = state.answers[todayKey];
@@ -142,6 +142,8 @@ function renderDaily(){
     });
     html += '<div class="actions"><button type="button" class="cta" id="shareBtn">📤 ' + esc(x.share) + '</button>' +
       '<a class="ghost" href="' + AYAD_URL + '" target="_blank" rel="noopener">🏪 ' + esc(x.shop) + '</a></div>' +
+      '<div class="actions"><button type="button" class="ghost" id="adPracticeBtn">' + esc(x.adPractice) + '</button></div>' +
+      '<p class="simlabel" style="margin-top:10px">' + esc(x.adPracticeNote) + '</p>' +
       '<p class="countdown">' + esc(x.next) + ' <b id="countdown">--:--:--</b></p></div>';
   }
   document.getElementById('dailyCard').innerHTML = html;
@@ -150,6 +152,8 @@ function renderDaily(){
   });
   var sb = document.getElementById('shareBtn');
   if (sb) sb.addEventListener('click', shareResult);
+  var ab = document.getElementById('adPracticeBtn');
+  if (ab) ab.addEventListener('click', watchRewardedAd);
   tickCountdown();
 }
 function answer(i){
@@ -188,9 +192,10 @@ document.getElementById('langSelect').addEventListener('change', function(e){
 });
 buildLangSelect();
 
-/* ---- Optional Pi sign-in: button-only, one attempt, timeout, cooldown,
-        access token never stored or logged, no payments ever. ---- */
-var piInFlight = false, piCooldownUntil = 0, piUsername = null;
+/* ---- Optional Pi sign-in: button-only, one attempt, timeout, cooldown.
+        Access token lives in memory only (never stored or logged) so the
+        rewarded-ad reward can be verified server-side. No payments ever. ---- */
+var piInFlight = false, piCooldownUntil = 0, piUsername = null, piAccessToken = null;
 try {
   var sess = JSON.parse(sessionStorage.getItem('merchantCall.piDisplay') || 'null');
   if (sess && sess.username && sess.exp > Date.now()) piUsername = String(sess.username).slice(0, 40);
@@ -206,29 +211,126 @@ function renderPiBtn(){
   var btn = document.getElementById('piBtn');
   btn.textContent = piUsername ? t().piIn + piUsername : t().pi;
 }
-document.getElementById('piBtn').addEventListener('click', function(){
-  if (piInFlight || Date.now() < piCooldownUntil) return;
-  if (!window.Pi) { toast(t().piMissing); return; }
+/* Resolves to the in-memory access token, or null. Reuses the token from a
+   sign-in earlier in this page session; otherwise runs the sign-in flow. */
+function ensurePiAuth(){
+  if (piAccessToken) return Promise.resolve(piAccessToken);
+  if (!window.Pi) { toast(t().piMissing); return Promise.resolve(null); }
+  if (piInFlight || Date.now() < piCooldownUntil) return Promise.resolve(null);
   piInFlight = true;
   var btn = document.getElementById('piBtn'); btn.disabled = true;
-  var settled = false;
-  var timer = setTimeout(function(){ finish(null); }, 30000);
-  function finish(auth){
-    if (settled) return; settled = true; clearTimeout(timer);
-    piInFlight = false; btn.disabled = false;
-    if (auth && auth.user && auth.user.username) {
-      piUsername = String(auth.user.username).slice(0, 40);
-      try { sessionStorage.setItem('merchantCall.piDisplay', JSON.stringify({ username: piUsername, exp: Date.now() + 30*60*1000 })); } catch(e){}
-      renderPiBtn(); toast(t().piWelcome + piUsername + ' 👋');
-    } else {
-      piCooldownUntil = Date.now() + 10000;
-      toast(t().piFail);
+  return new Promise(function(resolve){
+    var settled = false;
+    var timer = setTimeout(function(){ finish(null); }, 30000);
+    function finish(auth){
+      if (settled) return; settled = true; clearTimeout(timer);
+      piInFlight = false; btn.disabled = false;
+      if (auth && auth.user && auth.user.username && auth.accessToken) {
+        piUsername = String(auth.user.username).slice(0, 40);
+        piAccessToken = String(auth.accessToken); // memory only
+        try { sessionStorage.setItem('merchantCall.piDisplay', JSON.stringify({ username: piUsername, exp: Date.now() + 30*60*1000 })); } catch(e){}
+        renderPiBtn(); toast(t().piWelcome + piUsername + ' 👋');
+        resolve(piAccessToken);
+      } else {
+        piCooldownUntil = Date.now() + 10000;
+        toast(t().piFail);
+        resolve(null);
+      }
     }
+    try {
+      Pi.init({ version: '2.0', sandbox: piSandbox() });
+      Pi.authenticate(['username'], function(){ /* no payments in this app: nothing to complete */ })
+        .then(finish).catch(function(){ finish(null); });
+    } catch(e){ finish(null); }
+  });
+}
+document.getElementById('piBtn').addEventListener('click', function(){ ensurePiAuth(); });
+
+/* ---- Rewarded ad -> one extra practice decision (isolated from daily
+        streak/points/history; reward verified on our server first). ---- */
+var adInFlight = false, practice = null;
+function withTimeout(promise, ms){
+  return Promise.race([promise, new Promise(function(_, reject){
+    setTimeout(function(){ reject(new Error('timeout')); }, ms);
+  })]);
+}
+function renderPractice(){
+  var el = document.getElementById('practiceCard'); if (!el) return;
+  if (!practice) { el.hidden = true; el.innerHTML = ''; return; }
+  var x = t(), sc = SC[practice.scenarioIndex];
+  var bestIdx = sc.choices.findIndex(function(c){return c.points===10;});
+  var done = practice.choice !== null;
+  var html = '<div class="dayline"><span class="chip">🎬 ' + esc(x.practiceLabel) + '</span>' +
+    '<span>' + esc(catLabel(sc.category)) + '</span></div>' +
+    '<h2>' + esc(scTitle(sc)) + '</h2><p class="situation">' + esc(scSituation(sc)) + '</p>';
+  sc.choices.forEach(function(c, i){
+    var cls = 'choice' + (done && practice.choice === i ? ' picked' : '') + (done && i === bestIdx ? ' best' : '');
+    html += '<button type="button" class="' + cls + '" data-practice-choice="' + i + '"' + (done ? ' disabled' : '') + '>' +
+      '<span class="letter">' + esc(x.letters[i]) + '</span><span>' + esc(scChoice(sc, i)) + '</span></button>';
+  });
+  if (done) {
+    html += '<div class="result"><div class="score"><div class="big">' + practice.points +
+      '<small style="font-size:18px">/10</small></div><p>' + esc(x.practiceDone) + '</p></div>' +
+      '<div class="explain">💡 ' + esc(scExplain(sc)) + '</div></div>';
   }
-  try {
-    Pi.init({ version: '2.0', sandbox: piSandbox() });
-    Pi.authenticate(['username'], function(){ /* no payments in this app: nothing to complete */ })
-      .then(finish).catch(function(){ finish(null); });
-  } catch(e){ finish(null); }
-});
+  el.innerHTML = html; el.hidden = false;
+  el.querySelectorAll('[data-practice-choice]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var i = Number(btn.getAttribute('data-practice-choice'));
+      practice = L.answerPractice(practice, i, sc.choices[i].points); // no state/save: isolated
+      renderPractice();
+    });
+  });
+}
+function unlockPractice(){
+  var dailyIdx = SC.indexOf(scenario);
+  practice = L.createPractice(L.pickPracticeIndex(SC.length, dailyIdx));
+  renderPractice();
+  var el = document.getElementById('practiceCard');
+  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function watchRewardedAd(){
+  if (adInFlight) return;
+  if (!window.Pi || !Pi.Ads || typeof Pi.Ads.showAd !== 'function') { toast(t().adNoPi); return; }
+  adInFlight = true;
+  var btn = document.getElementById('adPracticeBtn');
+  if (btn) btn.disabled = true;
+  function done(){ adInFlight = false; var b = document.getElementById('adPracticeBtn'); if (b) b.disabled = false; }
+  ensurePiAuth().then(function(token){
+    if (!token) { toast(t().adSignInFirst); done(); return null; }
+    var features = (typeof Pi.nativeFeaturesList === 'function')
+      ? withTimeout(Pi.nativeFeaturesList(), 10000).catch(function(){ return null; })
+      : Promise.resolve(null);
+    return features.then(function(list){
+      if (Array.isArray(list) && list.indexOf('ad_network') === -1) { toast(t().adUnavailable); done(); return null; }
+      toast(t().adLoading);
+      var ready = (typeof Pi.Ads.isAdReady === 'function')
+        ? withTimeout(Pi.Ads.isAdReady('rewarded'), 15000).catch(function(){ return null; })
+        : Promise.resolve(null);
+      return ready.then(function(r){
+        var isReady = r && (r.ready === true || r.result === 'AD_READY' || r === true);
+        if (!isReady && typeof Pi.Ads.requestAd === 'function') {
+          return withTimeout(Pi.Ads.requestAd('rewarded'), 30000).catch(function(){ return null; });
+        }
+        return r;
+      }).then(function(){
+        return withTimeout(Pi.Ads.showAd('rewarded'), 180000);
+      }).then(function(res){
+        var result = res && (res.result || res.type);
+        if (result !== 'AD_REWARDED') { toast(t().adUnavailable); done(); return null; }
+        if (!res.adId) { toast(t().adPending); done(); return null; } // not approved yet: no unlock
+        return fetch('/api/ads/reward', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ adId: String(res.adId) })
+        }).then(function(r){ return r.json().catch(function(){ return null; }).then(function(data){
+          if (r.ok && data && data.ok) unlockPractice();
+          else if (data && data.error === 'ads_not_configured') toast(t().adPending);
+          else toast(t().adVerifyFail);
+          done();
+        }); }).catch(function(){ toast(t().adVerifyFail); done(); });
+      }).catch(function(){ toast(t().adUnavailable); done(); });
+    });
+  }).catch(function(){ toast(t().adUnavailable); done(); });
+}
 render();
