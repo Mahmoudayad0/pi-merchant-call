@@ -33,8 +33,8 @@ function rateLimited(key, now) {
   return hits.length > RATE_MAX;
 }
 function redisConfig() {
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || process.env.STORAGE_KV_REST_API_URL || process.env.STORAGE_UPSTASH_REDIS_REST_URL || '';
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || process.env.STORAGE_KV_REST_API_TOKEN || process.env.STORAGE_UPSTASH_REDIS_REST_TOKEN || '';
   if (!/^https:\/\//.test(url) || !token) return null;
   return { url: url.replace(/\/+$/, ''), token };
 }
